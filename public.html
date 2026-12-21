@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>فضاء الشباب — المنصة العامة</title>
+  <meta name="description" content="فضاء الشباب العام لمتابعة إعلانات وأنشطة دار الشباب والتفاعل مع النوادي." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    :root { --navy:#0b2545; --teal:#0e7490; --bg:#eef2f6; --card:#fff; --line:#e2e8f0; }
+    * { box-sizing:border-box; }
+    body { margin:0; font-family:"Cairo",system-ui,sans-serif; background:var(--bg); color:#0f172a; }
+    header { background:var(--navy); color:#fff; padding:14px 20px; display:flex; align-items:center; justify-content:space-between; }
+    header a { color:#fff; text-decoration:none; background:var(--teal); padding:8px 14px; border-radius:10px; font-weight:700; }
+    main { max-width:900px; margin:22px auto; padding:0 16px; }
+    .card { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:18px; margin-bottom:14px; }
+    .btn { background:var(--teal); color:#fff; border:0; padding:10px 16px; border-radius:10px; cursor:pointer; font-family:inherit; font-weight:700; }
+    input, textarea { width:100%; padding:10px; border:1px solid var(--line); border-radius:10px; font-family:inherit; margin-bottom:8px; }
+  </style>
+</head>
+<body>
+  <header>
+    <strong>فضاء الشباب — البوابة العامة</strong>
+    <a href="index.html">بوابة الإدارة</a>
+  </header>
+  <main>
+    <div class="card">
+      <h2 style="margin-top:0">آخر المنشورات والإعلانات</h2>
+      <div id="feed">جارٍ التحميل من الجسر...</div>
+    </div>
+    <div class="card">
+      <h3 style="margin-top:0">اسأل المساعد الذكي</h3>
+      <textarea id="q" rows="2" placeholder="اسأل عن الأنشطة أو النوادي..."></textarea>
+      <button class="btn" onclick="ask()">إرسال</button>
+      <p id="ans" style="line-height:1.7"></p>
+    </div>
+  </main>
+  <script>
+    async function loadFeed() {
+      try {
+        const r = await fetch('/api/bridge?action=posts');
+        const d = await r.json();
+        const list = Array.isArray(d.posts) ? d.posts : [];
+        feed.innerHTML = list.length
+          ? list.map(p => `<div class="card"><strong>${p.title || 'منشور'}</strong><p>${p.body || ''}</p></div>`).join('')
+          : 'لا توجد منشورات حالياً.';
+      } catch {
+        feed.textContent = 'تعذر الاتصال بالجسر /api/bridge';
+      }
+    }
+    async function ask() {
+      ans.textContent = 'جارٍ الإجابة...';
+      try {
+        const r = await fetch('/api/bridge?action=ai', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ prompt: q.value.trim() })
+        });
+        const d = await r.json();
+        ans.textContent = d.reply || d.error || 'لا يوجد رد.';
+      } catch {
+        ans.textContent = 'تعذر الوصول إلى المساعد الذكي.';
+      }
+    }
+    loadFeed();
+  </script>
+</body>
+</html>

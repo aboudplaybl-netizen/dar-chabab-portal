@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /public.html
+Allow: /
+Disallow: /api/

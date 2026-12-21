@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>البوابة الرقمية لدار الشباب — قطاع الشباب والرياضة</title>
+  <meta name="description" content="المنصة الرقمية الرسمية لدار الشباب: المرافق والأنشطة، المنشورات، الملفات الإدارية، والمساعد الذكي." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --navy: #0b2545;
+      --blue: #134074;
+      --teal: #0e7490;
+      --gold: #d97706;
+      --bg: #f1f5f9;
+      --card: #ffffff;
+      --ink: #0f172a;
+      --muted: #64748b;
+      --line: #e2e8f0;
+      --radius: 18px;
+      --shadow: 0 12px 32px -12px rgba(11, 37, 69, 0.16);
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; font-family: "Cairo", system-ui, sans-serif; background: var(--bg); color: var(--ink); }
+    .app-shell { display: grid; grid-template-columns: 270px 1fr; min-height: 100vh; }
+    .sidebar {
+      background: linear-gradient(180deg, var(--navy) 0%, #07192f 100%);
+      color: #fff; padding: 24px 18px; position: sticky; top: 0; height: 100vh;
+      display: flex; flex-direction: column; gap: 20px;
+    }
+    .brand-box { display: flex; align-items: center; gap: 12px; padding-bottom: 18px; border-bottom: 1px solid rgba(255,255,255,0.12); }
+    .emblem-wrap {
+      width: 50px; height: 50px; border-radius: 14px; background: rgba(255,255,255,0.1);
+      display: grid; place-items: center; font-weight: 800; font-size: 1.2rem; flex-shrink: 0;
+    }
+    .brand-box h1 { margin: 0; font-size: 1rem; font-weight: 800; }
+    .brand-box small { color: #cbd5e1; font-size: 0.75rem; }
+    .nav-list { display: flex; flex-direction: column; gap: 6px; }
+    .nav-btn {
+      width: 100%; text-align: right; background: transparent; color: #cbd5e1;
+      border: 0; padding: 12px 14px; border-radius: 12px; cursor: pointer;
+      font-family: inherit; font-size: 0.92rem; font-weight: 600;
+      display: flex; align-items: center; justify-content: space-between;
+    }
+    .nav-btn:hover { background: rgba(255,255,255,0.08); color: #fff; }
+    .nav-btn.active { background: linear-gradient(90deg, var(--teal), var(--blue)); color: #fff; }
+    .sidebar-footer {
+      margin-top: auto; padding: 14px; border-radius: 14px;
+      background: rgba(255,255,255,0.06); font-size: 0.8rem; color: #cbd5e1;
+    }
+    .topbar {
+      background: rgba(255,255,255,0.92); backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--line); padding: 14px 28px;
+      display: flex; gap: 12px; align-items: center; justify-content: space-between;
+      position: sticky; top: 0; z-index: 20;
+    }
+    .btn {
+      border: 0; border-radius: 12px; padding: 10px 16px; cursor: pointer;
+      font-family: inherit; font-weight: 700; font-size: 0.9rem;
+      background: var(--blue); color: #fff; text-decoration: none; display: inline-block;
+    }
+    .btn.teal { background: var(--teal); }
+    .btn.gold { background: var(--gold); }
+    .btn.ghost { background: #fff; color: var(--navy); border: 1px solid var(--line); }
+    .hero {
+      margin: 24px 28px 0; border-radius: 24px; color: #fff; padding: 34px 36px;
+      background: linear-gradient(120deg, var(--navy) 0%, var(--blue) 55%, var(--teal) 100%);
+      box-shadow: var(--shadow);
+    }
+    .hero h2 { margin: 10px 0 6px; font-size: 1.8rem; }
+    .hero p { margin: 0; color: #e2e8f0; max-width: 720px; line-height: 1.7; }
+    .content { padding: 24px 28px 44px; }
+    .panel { display: none; }
+    .panel.active { display: block; }
+    .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; }
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
+    .card {
+      background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
+      padding: 20px; box-shadow: 0 4px 18px rgba(15, 23, 42, 0.04); margin-bottom: 16px;
+    }
+    input, textarea, select {
+      width: 100%; padding: 11px 14px; border-radius: 12px;
+      border: 1px solid var(--line); background: #f8fafc; font-family: inherit; margin-bottom: 10px;
+    }
+    .chat-log {
+      height: 300px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px;
+      padding: 14px; border-radius: 14px; background: #f8fafc; border: 1px solid var(--line); margin-bottom: 12px;
+    }
+    .bubble { max-width: 82%; padding: 10px 14px; border-radius: 14px; line-height: 1.6; }
+    .bubble.user { align-self: flex-start; background: var(--navy); color: #fff; }
+    .bubble.bot { align-self: flex-end; background: #fff; border: 1px solid var(--line); }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { padding: 12px; text-align: right; border-bottom: 1px solid var(--line); }
+    th { background: #f8fafc; color: var(--navy); }
+    @media (max-width: 900px) {
+      .app-shell { grid-template-columns: 1fr; }
+      .sidebar { position: static; height: auto; }
+    }
+    @media print {
+      .sidebar, .topbar, .hero, .no-print { display: none !important; }
+      .app-shell { display: block; }
+      .content { padding: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar no-print">
+      <div class="brand-box">
+        <div class="emblem-wrap">ش</div>
+        <div>
+          <h1>دار الشباب</h1>
+          <small>بوابة الإدارة (core-hub)</small>
+        </div>
+      </div>
+      <nav class="nav-list">
+        <button class="nav-btn active" data-panel="overview">نظرة عامة</button>
+        <button class="nav-btn" data-panel="posts">المنشورات (من الخادم)</button>
+        <button class="nav-btn" data-panel="docs">النماذج والطباعة</button>
+        <button class="nav-btn" data-panel="ai">المساعد الذكي (Gemini)</button>
+      </nav>
+      <div class="sidebar-footer">
+        <strong>الربط:</strong> يعمل تلقائياً عبر الجسر<br><code>/api/bridge</code>
+      </div>
+    </aside>
+
+    <div>
+      <header class="topbar no-print">
+        <strong>منصة دار الشباب — الإدارة</strong>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <a class="btn teal" href="public.html">فتح واجهة الجمهور</a>
+          <button class="btn ghost" onclick="window.print()">طباعة</button>
+        </div>
+      </header>
+
+      <section class="hero">
+        <h2>البوابة المؤسساتية لقطاع الشباب والرياضة</h2>
+        <p>متصلة مباشرة بجسر Cloudflare Pages Functions لتمرير طلبات البيانات من مشروع Supabase (core-hub) وتشغيل المساعد الذكي دون كشف المفاتيح السرية.</p>
+      </section>
+
+      <main class="content">
+        <section id="overview" class="panel active">
+          <div class="grid-3">
+            <div class="card"><h3>المرافق والورشات</h3><p>قاعة الإعلام الآلي، المكتبة، قاعة العروض، والملاعب الجوارية.</p></div>
+            <div class="card"><h3>النوادي والأنشطة</h3><p>النوادي العلمية والرقمية، المسرح والفنون، الرياضات، والتطوع.</p></div>
+            <div class="card"><h3>حالة الجسر</h3><p id="bridgeStatus">جارٍ التحقق من الاتصال...</p></div>
+          </div>
+        </section>
+
+        <section id="posts" class="panel">
+          <div class="card">
+            <h3>المنشورات العامة المجلوبة عبر /api/bridge</h3>
+            <button class="btn teal no-print" onclick="loadPosts()">تحديث من Supabase</button>
+            <div id="postsList" style="margin-top:14px;"></div>
+          </div>
+        </section>
+
+        <section id="docs" class="panel">
+          <div class="card">
+            <h3>تحرير وطباعة النماذج الإدارية</h3>
+            <select id="docSelect" onchange="loadDoc()">
+              <option value="permit">طلب ترخيص نشاط</option>
+              <option value="report">تقرير نشاط أسبوعي</option>
+              <option value="cert">شهادة انخراط</option>
+            </select>
+            <textarea id="docEditor" rows="10"></textarea>
+            <button class="btn gold no-print" onclick="window.print()">طباعة النموذج</button>
+          </div>
+        </section>
+
+        <section id="ai" class="panel">
+          <div class="card">
+            <h3>المساعد الذكي (عبر الجسر السري)</h3>
+            <div class="chat-log" id="chatLog">
+              <div class="bubble bot">مرحباً بك. اكتب سؤالك وسأمرره عبر /api/bridge إلى Gemini بأمان.</div>
+            </div>
+            <div style="display:flex;gap:8px;" class="no-print">
+              <input id="aiInput" placeholder="اكتب سؤالك..." style="margin:0" onkeydown="if(event.key==='Enter') askAi()" />
+              <button class="btn teal" onclick="askAi()">إرسال</button>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <script>
+    const TEMPLATES = {
+      permit: "الجمهورية الجزائرية الديمقراطية الشعبية\nوزارة الشباب والرياضة\nدار الشباب: ......................\n\nطلب ترخيص لتنظيم نشاط\nالتاريخ: ..../..../2026",
+      report: "تقرير نشاط أسبوعي\nالمؤطر: ......................\nعدد المشاركين: ..........\nملخص النشاط: ......................",
+      cert: "شهادة انخراط\nتشهد إدارة دار الشباب أن المنخرط(ة): ......................\nمسجل في نادي: ...................... للموسم: 2026/2027."
+    };
+
+    document.querySelectorAll('.nav-btn').forEach(btn => {
+      btn.onclick = () => {
+        document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
+        document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
+        btn.classList.add('active');
+        document.getElementById(btn.dataset.panel).classList.add('active');
+      };
+    });
+
+    function loadDoc() {
+      docEditor.value = TEMPLATES[docSelect.value] || '';
+    }
+
+    async function loadPosts() {
+      const box = document.getElementById('postsList');
+      box.innerHTML = 'جارٍ التحميل...';
+      try {
+        const res = await fetch('/api/bridge?action=posts');
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'خطأ في الجسر');
+        const posts = Array.isArray(data.posts) ? data.posts : [];
+        box.innerHTML = posts.length
+          ? posts.map(p => `<div class="card" style="margin-bottom:10px"><strong>${p.title || 'منشور'}</strong><p>${p.body || ''}</p></div>`).join('')
+          : '<p>لا توجد منشورات بعد في جدول posts.</p>';
+        bridgeStatus.textContent = 'متصل بالجسر بنجاح';
+      } catch (e) {
+        box.innerHTML = '<p>تعذر جلب المنشورات. تأكد من إعداد متغيرات البيئة في Cloudflare ووجود جدول posts.</p>';
+        bridgeStatus.textContent = 'يحتاج إعداد متغيرات البيئة في Cloudflare';
+      }
+    }
+
+    async function askAi() {
+      const prompt = aiInput.value.trim();
+      if (!prompt) return;
+      chatLog.innerHTML += `<div class="bubble user">${prompt}</div>`;
+      aiInput.value = '';
+      try {
+        const res = await fetch('/api/bridge?action=ai', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ prompt })
+        });
+        const data = await res.json();
+        chatLog.innerHTML += `<div class="bubble bot">${(data.reply || data.error || 'لا يوجد رد').replace(/\n/g, '<br>')}</div>`;
+      } catch {
+        chatLog.innerHTML += `<div class="bubble bot">تعذر الاتصال بمسار /api/bridge?action=ai</div>`;
+      }
+      chatLog.scrollTop = chatLog.scrollHeight;
+    }
+
+    loadDoc();
+    loadPosts();
+  </script>
+</body>
+</html>
