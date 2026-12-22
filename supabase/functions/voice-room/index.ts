@@ -23,14 +23,20 @@ function errorResponse(error: unknown) {
   const status =
     err?.status ||
     (message.includes('Authentication') || message.includes('token') ? 401 : 500);
-  console.error('[voice-call]', err);
-  return jsonResponse({ error: message, code: err?.code || 'VOICE_CALL_ERROR' }, status);
+  console.error('[voice-room]', err);
+  return jsonResponse({ error: message, code: err?.code || 'VOICE_ROOM_ERROR' }, status);
 }
 
 function requireEnv(key: string): string {
   const value = Deno.env.get(key);
   if (!value) throw new Error(`Missing secret ${key}`);
   return value;
+}
+
+function cleanText(value: unknown, maxLen: number, fallback = ''): string {
+  if (typeof value !== 'string') return fallback;
+  const cleaned = value.trim().replace(/\s+/g, ' ');
+  return (cleaned || fallback).slice(0, maxLen);
 }
 
 async function readBody(req: Request): Promise<Record<string, any>> {
@@ -104,7 +110,7 @@ async function dailyRequest(path: string, method = 'GET', body?: unknown) {
   return data;
 }
 
-async function createDailyRoom(name: string, maxParticipants = 2) {
+async function createDailyRoom(name: string, maxParticipants = 50) {
   const data = await dailyRequest('/rooms', 'POST', {
     name,
     privacy: 'private',
@@ -124,7 +130,7 @@ async function createDailyMeetingToken(
   roomName: string,
   user: any,
   displayName: string,
-  canPublish = true,
+  canPublish = false,
   isOwner = false,
 ) {
   const data = await dailyRequest('/meeting-tokens', 'POST', {
@@ -149,31 +155,6 @@ async function deleteDailyRoom(roomName?: string | null) {
   await dailyRequest(`/rooms/${encodeURIComponent(roomName)}`, 'DELETE').catch(() => null);
 }
 
-function isUuid(value: unknown): value is string {
-  return (
-    typeof value === 'string' &&
-    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value)
-  );
-}
-
-async function insertCallSummary(
-  admin: any,
-  call: Record<string, any>,
-  conversation: Record<string, any>,
-) {
-  if (!call.started_at) return;
-  const seconds = Math.max(0, Math.floor((Date.now() - new Date(call.started_at).getTime()) / 1000));
-  const duration = seconds < 60 ? `${seconds} ثانية` : `${Math.floor(seconds / 60)} دقيقة`;
-  const { error } = await admin.from('next_core_messages').insert({
-    conversation_id: call.conversation_id,
-    organization_id: conversation.organization_id ?? null,
-    sender_id: call.caller_id,
-    message_type: 'text',
-    body: `📞 انتهت مكالمة صوتية · المدة ${duration}`,
-  });
-  if (error) console.error('Could not insert voice-call summary:', error.message);
-}
-
 serve(async (req: Request) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders });
   if (req.method !== 'POST') return jsonResponse({ error: 'Method not allowed' }, 405);
@@ -184,229 +165,227 @@ serve(async (req: Request) => {
     const action = String(body.action || '');
     const displayName = userDisplayName(user, body.display_name);
 
-    if (action === 'start') {
-      const conversationId = String(body.conversation_id || '');
-      if (!isUuid(conversationId)) return jsonResponse({ error: 'معرّف المحادثة غير صالح.' }, 422);
+    if (action === 'health') {
+      const { error: dbError } = await admin.from('voice_rooms').select('id', { count: 'exact', head: true });
+      if (dbError) throw dbError;
+      return jsonResponse({
+        ok: true,
+        function: 'voice-room',
+        authenticated: true,
+        database_ready: true,
+        daily_configured: Boolean(Deno.env.get('DAILY_API_KEY')),
+      });
+    }
 
-      const { data: conversation, error: conversationError } = await admin
-        .from('next_core_conversations')
-        .select('id,organization_id,conversation_type')
-        .eq('id', conversationId)
-        .maybeSingle();
-      if (conversationError) throw conversationError;
-      if (!conversation) return jsonResponse({ error: 'المحادثة غير موجودة.' }, 404);
-
-      const { data: members, error: membersError } = await admin
-        .from('next_core_conversation_members')
-        .select('user_id')
-        .eq('conversation_id', conversationId);
-      if (membersError) throw membersError;
-      const memberIds = [...new Set((members || []).map((x: { user_id: string }) => x.user_id))];
-      if (memberIds.length !== 2 || !memberIds.includes(user.id)) {
-        return jsonResponse({ error: 'المكالمات الصوتية متاحة فقط داخل محادثة خاصة بين عضوين.' }, 403);
-      }
-      const calleeId = memberIds.find((id) => id !== user.id);
-      if (!calleeId || calleeId === user.id) {
-        return jsonResponse({ error: 'تعذر تحديد الطرف الآخر في المحادثة.' }, 422);
-      }
-
-      const callLimitSince = new Date(Date.now() - 60 * 60 * 1000).toISOString();
-      const { count: recentOutgoing, error: rateError } = await admin
-        .from('voice_calls')
-        .select('id', { count: 'exact', head: true })
-        .eq('caller_id', user.id)
-        .gte('created_at', callLimitSince);
+    if (action === 'create') {
+      const title = cleanText(body.title, 80);
+      const topic = cleanText(body.topic, 240);
+      if (!title) return jsonResponse({ error: 'اكتب اسم الغرفة.' }, 422);
+      const since = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+      const { count, error: rateError } = await admin.from('voice_rooms')
+        .select('id', { count: 'exact', head: true }).eq('created_by', user.id).gte('created_at', since);
       if (rateError) throw rateError;
-      if ((recentOutgoing || 0) >= 12) {
-        return jsonResponse({ error: 'تم الوصول إلى الحد المؤقت لبدء المكالمات. حاول لاحقاً.' }, 429);
-      }
+      if ((count || 0) >= 5) return jsonResponse({ error: 'وصلت إلى الحد المؤقت لإنشاء الغرف. حاول بعد قليل.' }, 429);
 
-      const { data: activeCalls, error: activeError } = await admin
-        .from('voice_calls')
-        .select('*')
-        .in('status', ['ringing', 'accepted'])
-        .or(
-          `caller_id.eq.${user.id},callee_id.eq.${user.id},caller_id.eq.${calleeId},callee_id.eq.${calleeId}`,
-        )
-        .order('created_at', { ascending: false })
-        .limit(20);
-      if (activeError) throw activeError;
-
-      for (const stale of activeCalls || []) {
-        const ageMs = Date.now() - new Date(stale.last_activity_at || stale.created_at).getTime();
-        const staleAfter = stale.status === 'ringing' ? 70_000 : 100_000;
-        if (ageMs > staleAfter) {
-          const nextStatus = stale.status === 'ringing' ? 'missed' : 'ended';
-          const { data: ended } = await admin
-            .from('voice_calls')
-            .update({ status: nextStatus, ended_at: new Date().toISOString() })
-            .eq('id', stale.id)
-            .in('status', ['ringing', 'accepted'])
-            .select('*')
-            .maybeSingle();
-          if (ended && stale.status === 'accepted') {
-            const { data: staleConversation } = await admin
-              .from('next_core_conversations')
-              .select('id,organization_id')
-              .eq('id', stale.conversation_id)
-              .maybeSingle();
-            if (staleConversation) await insertCallSummary(admin, ended, staleConversation);
-          }
-          await deleteDailyRoom(stale.daily_room_name);
-        }
-      }
-
-      const { data: stillActive, error: stillActiveError } = await admin
-        .from('voice_calls')
-        .select('id')
-        .in('status', ['ringing', 'accepted'])
-        .or(
-          `caller_id.eq.${user.id},callee_id.eq.${user.id},caller_id.eq.${calleeId},callee_id.eq.${calleeId}`,
-        )
-        .limit(1);
-      if (stillActiveError) throw stillActiveError;
-      if (stillActive?.length) {
-        return jsonResponse({ error: 'أنت أو الطرف الآخر في مكالمة صوتية أخرى حالياً.' }, 409);
-      }
-
-      const roomName = `nc-call-${crypto.randomUUID().replaceAll('-', '').slice(0, 24)}`;
-      const dailyRoom = await createDailyRoom(roomName, 2);
-      let callRow: Record<string, any> | null = null;
+      const roomName = `nc-room-${crypto.randomUUID().replaceAll('-', '').slice(0, 24)}`;
+      const dailyRoom = await createDailyRoom(roomName, 50);
+      let room: Record<string, unknown> | null = null;
       try {
-        const { data, error } = await admin
-          .from('voice_calls')
-          .insert({
-            conversation_id: conversationId,
-            caller_id: user.id,
-            callee_id: calleeId,
-            daily_room_name: dailyRoom.name,
-            daily_room_url: dailyRoom.url,
-            status: 'ringing',
-            last_activity_at: new Date().toISOString(),
-          })
-          .select('*')
-          .single();
+        const { data, error } = await admin.from('voice_rooms').insert({
+          title, topic, created_by: user.id,
+          daily_room_name: dailyRoom.name, daily_room_url: dailyRoom.url,
+          is_active: true,
+        }).select('*').single();
         if (error) throw error;
-        callRow = data;
-        return jsonResponse({ call: data, other_user_id: calleeId });
+        room = data;
+        const { error: participantError } = await admin.from('voice_room_participants').upsert({
+          room_id: data.id, user_id: user.id, role: 'host', seat_number: null,
+          display_name: displayName, avatar_url: user.user_metadata?.avatar_url || null,
+          is_muted: true, is_speaking: false, hand_raised: false, last_seen_at: new Date().toISOString(),
+        }, { onConflict: 'room_id,user_id' });
+        if (participantError) throw participantError;
+        const token = await createDailyMeetingToken(dailyRoom.name, user, displayName, false, true);
+        return jsonResponse({ room: data, participant: { user_id: user.id, role: 'host', seat_number: null, display_name: displayName }, token });
       } catch (error) {
-        if (callRow?.id) await admin.from('voice_calls').delete().eq('id', callRow.id);
+        if (room && typeof room.id === 'string') await admin.from('voice_rooms').delete().eq('id', room.id);
         await deleteDailyRoom(dailyRoom.name);
         throw error;
       }
     }
 
-    const callId = String(body.call_id || '');
-    if (!isUuid(callId)) return jsonResponse({ error: 'معرّف المكالمة غير صالح.' }, 422);
-    const { data: call, error: callError } = await admin
-      .from('voice_calls')
-      .select('*')
-      .eq('id', callId)
-      .maybeSingle();
-    if (callError) throw callError;
-    if (!call) return jsonResponse({ error: 'المكالمة غير موجودة.' }, 404);
-    if (user.id !== call.caller_id && user.id !== call.callee_id) {
-      return jsonResponse({ error: 'لا تملك صلاحية الوصول إلى هذه المكالمة.' }, 403);
+    const roomId = String(body.room_id || '');
+    if (!/^[0-9a-f-]{36}$/i.test(roomId)) return jsonResponse({ error: 'معرّف الغرفة غير صالح.' }, 422);
+    const { data: room, error: roomError } = await admin.from('voice_rooms')
+      .select('id,title,topic,created_by,daily_room_name,daily_room_url,is_active,is_locked,allow_hand_raise,created_at')
+      .eq('id', roomId).maybeSingle();
+    if (roomError) throw roomError;
+    if (!room || !room.is_active) return jsonResponse({ error: 'هذه الغرفة لم تعد متاحة.' }, 404);
+
+    if (action === 'join') {
+      await admin.from('voice_room_participants').delete()
+        .eq('room_id', roomId)
+        .lt('last_seen_at', new Date(Date.now() - 90_000).toISOString());
+
+      const { data: existing, error: existingError } = await admin.from('voice_room_participants')
+        .select('id,role,seat_number,display_name,avatar_url,is_muted,hand_raised')
+        .eq('room_id', roomId).eq('user_id', user.id).maybeSingle();
+      if (existingError) throw existingError;
+      const role = existing?.role || (room.created_by === user.id ? 'host' : 'listener');
+      const participantPayload = {
+        room_id: roomId, user_id: user.id, role,
+        seat_number: existing?.seat_number ?? null,
+        display_name: existing?.display_name || displayName,
+        avatar_url: user.user_metadata?.avatar_url || existing?.avatar_url || null,
+        is_muted: true, is_speaking: false,
+        hand_raised: existing?.hand_raised || false,
+        last_seen_at: new Date().toISOString(),
+      };
+      const { data: participant, error: participantError } = await admin.from('voice_room_participants')
+        .upsert(participantPayload, { onConflict: 'room_id,user_id' })
+        .select('id,room_id,user_id,role,seat_number,display_name,avatar_url,is_muted,is_speaking,hand_raised,joined_at,last_seen_at').single();
+      if (participantError) throw participantError;
+      const canSendAudio = Boolean(participant.seat_number) && ['host', 'speaker'].includes(role);
+      const token = await createDailyMeetingToken(room.daily_room_name, user, participant.display_name, canSendAudio, role === 'host');
+      return jsonResponse({ room, participant, token });
     }
 
-    if (action === 'join-token') {
-      if (call.status !== 'accepted') {
-        return jsonResponse({ error: 'لن يصدر رمز الصوت قبل قبول المكالمة.' }, 409);
-      }
-      const token = await createDailyMeetingToken(call.daily_room_name, user, displayName, true, false);
-      return jsonResponse({ call, token });
-    }
+    if (action === 'claim-seat') {
+      if (room.is_locked && room.created_by !== user.id) return jsonResponse({ error: 'المقاعد مقفلة حالياً من إدارة الغرفة.' }, 403);
+      const { data: participant, error: participantError } = await admin.from('voice_room_participants')
+        .select('id,role,seat_number').eq('room_id', roomId).eq('user_id', user.id).maybeSingle();
+      if (participantError) throw participantError;
+      if (!participant) return jsonResponse({ error: 'انضم إلى الغرفة أولاً قبل أخذ مقعد.' }, 409);
+      if (participant.seat_number) return jsonResponse({ error: 'أنت تشغل مقعداً بالفعل.' }, 409);
 
-    if (action === 'accept') {
-      if (user.id !== call.callee_id) {
-        return jsonResponse({ error: 'قبول المكالمة متاح للطرف المستقبل فقط.' }, 403);
-      }
-      if (call.status !== 'ringing') {
-        return jsonResponse({ error: 'لم تعد هذه المكالمة بانتظار القبول.' }, 409);
-      }
-      const token = await createDailyMeetingToken(call.daily_room_name, user, displayName, true, false);
-      const { data: updated, error } = await admin
-        .from('voice_calls')
+      const { data: seats, error: seatsError } = await admin.from('voice_room_participants')
+        .select('seat_number').eq('room_id', roomId).not('seat_number', 'is', null);
+      if (seatsError) throw seatsError;
+      const used = new Set((seats || []).map((x: { seat_number: number | null }) => x.seat_number));
+      const choices = room.created_by === user.id ? [1, 2, 3, 4] : [2, 3, 4];
+      const seatNumber = choices.find((n) => !used.has(n));
+      if (!seatNumber) return jsonResponse({ error: 'اكتملت المقاعد الصوتية الأربعة. يمكنك البقاء مستمعاً.' }, 409);
+
+      const name = cleanText(body.display_name, 48, displayName);
+      const { data: updated, error: updateError } = await admin.from('voice_room_participants')
         .update({
-          status: 'accepted',
-          started_at: new Date().toISOString(),
-          last_activity_at: new Date().toISOString(),
+          role: room.created_by === user.id ? 'host' : 'speaker',
+          seat_number: seatNumber,
+          display_name: name,
+          is_muted: true,
+          is_speaking: false,
+          last_seen_at: new Date().toISOString(),
         })
-        .eq('id', callId)
-        .eq('status', 'ringing')
-        .select('*')
-        .maybeSingle();
-      if (error) throw error;
-      if (!updated) return jsonResponse({ error: 'تم الرد على المكالمة من جلسة أخرى أو انتهت.' }, 409);
-      return jsonResponse({ call: updated, token });
+        .eq('id', participant.id).is('seat_number', null)
+        .select('id,room_id,user_id,role,seat_number,display_name,avatar_url,is_muted,is_speaking,hand_raised,joined_at,last_seen_at').maybeSingle();
+      if (updateError) throw updateError;
+      if (!updated) return jsonResponse({ error: 'تم حجز هذا المقعد للتو. اختر مقعداً آخر.' }, 409);
+      const token = await createDailyMeetingToken(room.daily_room_name, user, name, true, updated.role === 'host');
+      return jsonResponse({ participant: updated, token, requires_rejoin: true });
     }
 
-    if (action === 'reject') {
-      if (user.id !== call.callee_id) {
-        return jsonResponse({ error: 'رفض المكالمة متاح للطرف المستقبل فقط.' }, 403);
-      }
-      const { data: updated, error } = await admin
-        .from('voice_calls')
-        .update({ status: 'rejected', ended_at: new Date().toISOString() })
-        .eq('id', callId)
-        .eq('status', 'ringing')
-        .select('*')
-        .maybeSingle();
+    if (action === 'release-seat') {
+      const { data: participant, error: participantError } = await admin.from('voice_room_participants')
+        .select('id,role').eq('room_id', roomId).eq('user_id', user.id).maybeSingle();
+      if (participantError) throw participantError;
+      if (!participant) return jsonResponse({ error: 'أنت لست مشاركاً في هذه الغرفة.' }, 404);
+      const nextRole = participant.role === 'host' ? 'host' : 'listener';
+      const { data: updated, error } = await admin.from('voice_room_participants')
+        .update({ role: nextRole, seat_number: null, is_muted: true, is_speaking: false, hand_raised: false, last_seen_at: new Date().toISOString() })
+        .eq('id', participant.id)
+        .select('id,room_id,user_id,role,seat_number,display_name,avatar_url,is_muted,is_speaking,hand_raised,joined_at,last_seen_at').single();
       if (error) throw error;
-      if (updated) await deleteDailyRoom(call.daily_room_name);
-      return jsonResponse({ ok: true, call: updated || call });
+      const token = await createDailyMeetingToken(room.daily_room_name, user, updated.display_name, false, nextRole === 'host');
+      return jsonResponse({ participant: updated, token, requires_rejoin: true });
     }
 
     if (action === 'heartbeat') {
-      if (!['ringing', 'accepted'].includes(call.status)) {
-        return jsonResponse({ ok: false, status: call.status });
-      }
-      const { error } = await admin
-        .from('voice_calls')
-        .update({ last_activity_at: new Date().toISOString() })
-        .eq('id', callId);
+      const staleBefore = new Date(Date.now() - 90_000).toISOString();
+      const { error: cleanupError } = await admin.from('voice_room_participants').delete()
+        .eq('room_id', roomId).lt('last_seen_at', staleBefore);
+      if (cleanupError) throw cleanupError;
+      const { data, error } = await admin.from('voice_room_participants').update({ last_seen_at: new Date().toISOString() })
+        .eq('room_id', roomId).eq('user_id', user.id).select('id').maybeSingle();
+      if (error) throw error;
+      if (!data) return jsonResponse({ error: 'انتهت عضويتك في هذه الغرفة. أعد الانضمام للمتابعة.' }, 409);
+      return jsonResponse({ ok: true });
+    }
+
+    if (action === 'set-muted') {
+      const muted = body.is_muted !== false;
+      const { data, error } = await admin.from('voice_room_participants')
+        .update({ is_muted: muted, is_speaking: false, last_seen_at: new Date().toISOString() })
+        .eq('room_id', roomId).eq('user_id', user.id).in('role', ['host', 'speaker']).not('seat_number', 'is', null)
+        .select('id').maybeSingle();
+      if (error) throw error;
+      if (!data) return jsonResponse({ error: 'يجب أخذ مقعد متحدث قبل استخدام الميكروفون.' }, 403);
+      return jsonResponse({ ok: true, is_muted: muted });
+    }
+
+    if (action === 'raise-hand') {
+      const raised = body.hand_raised === true;
+      if (!room.allow_hand_raise) return jsonResponse({ error: 'رفع اليد غير متاح في إعدادات الغرفة.' }, 403);
+      const { data, error } = await admin.from('voice_room_participants')
+        .update({ hand_raised: raised, last_seen_at: new Date().toISOString() })
+        .eq('room_id', roomId).eq('user_id', user.id)
+        .select('id').maybeSingle();
+      if (error) throw error;
+      if (!data) return jsonResponse({ error: 'انضم إلى الغرفة أولاً.' }, 409);
+      return jsonResponse({ ok: true, hand_raised: raised });
+    }
+
+    if (action === 'report') {
+      const details = cleanText(body.details, 300);
+      if (!details) return jsonResponse({ error: 'اكتب سبباً مختصراً للإبلاغ.' }, 422);
+      const { data: participant, error: participantError } = await admin.from('voice_room_participants')
+        .select('id').eq('room_id', roomId).eq('user_id', user.id).maybeSingle();
+      if (participantError) throw participantError;
+      if (!participant) return jsonResponse({ error: 'يجب أن تكون قد انضممت إلى الغرفة حتى ترسل بلاغاً عنها.' }, 403);
+      const since = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+      const { count, error: countError } = await admin.from('voice_room_reports')
+        .select('id', { count: 'exact', head: true }).eq('reporter_id', user.id).gte('created_at', since);
+      if (countError) throw countError;
+      if ((count || 0) >= 5) return jsonResponse({ error: 'وصلت إلى الحد المؤقت للبلاغات. حاول لاحقاً.' }, 429);
+      const { error } = await admin.from('voice_room_reports').insert({ room_id: roomId, reporter_id: user.id, details });
       if (error) throw error;
       return jsonResponse({ ok: true });
     }
 
-    if (action === 'missed') {
-      if (user.id !== call.caller_id) {
-        return jsonResponse({ error: 'إنهاء الرنين لعدم الرد متاح للطرف المتصل فقط.' }, 403);
-      }
-      const { data: updated, error } = await admin
-        .from('voice_calls')
-        .update({ status: 'missed', ended_at: new Date().toISOString() })
-        .eq('id', callId)
-        .eq('status', 'ringing')
-        .select('*')
-        .maybeSingle();
+    if (action === 'settings') {
+      if (room.created_by !== user.id) return jsonResponse({ error: 'إعدادات الغرفة متاحة للمضيف فقط.' }, 403);
+      const title = cleanText(body.title, 80);
+      if (!title) return jsonResponse({ error: 'اسم الغرفة مطلوب.' }, 422);
+      const { data, error } = await admin.from('voice_rooms').update({
+        title,
+        topic: cleanText(body.topic, 240),
+        is_locked: body.is_locked === true,
+        allow_hand_raise: body.allow_hand_raise !== false,
+        updated_at: new Date().toISOString(),
+      }).eq('id', roomId).select('*').single();
       if (error) throw error;
-      if (updated) await deleteDailyRoom(call.daily_room_name);
-      return jsonResponse({ ok: true, call: updated || call });
+      return jsonResponse({ room: data });
     }
 
-    if (action === 'end') {
-      if (!['ringing', 'accepted'].includes(call.status)) return jsonResponse({ ok: true, call });
-      const newStatus = call.status === 'ringing' ? 'missed' : 'ended';
-      const { data: updated, error } = await admin
-        .from('voice_calls')
-        .update({ status: newStatus, ended_at: new Date().toISOString() })
-        .eq('id', callId)
-        .in('status', ['ringing', 'accepted'])
-        .select('*')
-        .maybeSingle();
-      if (error) throw error;
-      if (!updated) return jsonResponse({ ok: true, call });
-      if (newStatus === 'ended') {
-        const { data: conversation, error: conversationError } = await admin
-          .from('next_core_conversations')
-          .select('id,organization_id')
-          .eq('id', call.conversation_id)
-          .maybeSingle();
-        if (!conversationError && conversation) await insertCallSummary(admin, updated, conversation);
+    if (action === 'close') {
+      if (room.created_by !== user.id) return jsonResponse({ error: 'إغلاق الغرفة متاح للمضيف فقط.' }, 403);
+      await admin.from('voice_rooms').update({ is_active: false, closed_at: new Date().toISOString(), updated_at: new Date().toISOString() }).eq('id', roomId);
+      await admin.from('voice_room_participants').delete().eq('room_id', roomId);
+      await deleteDailyRoom(room.daily_room_name);
+      return jsonResponse({ ok: true });
+    }
+
+    if (action === 'leave') {
+      const { data: participant, error: participantError } = await admin.from('voice_room_participants')
+        .select('role').eq('room_id', roomId).eq('user_id', user.id).maybeSingle();
+      if (participantError) throw participantError;
+      if (participant?.role === 'host' || room.created_by === user.id) {
+        await admin.from('voice_rooms').update({ is_active: false, closed_at: new Date().toISOString(), updated_at: new Date().toISOString() }).eq('id', roomId);
+        await admin.from('voice_room_participants').delete().eq('room_id', roomId);
+        await deleteDailyRoom(room.daily_room_name);
+        return jsonResponse({ ok: true, room_closed: true });
       }
-      await deleteDailyRoom(call.daily_room_name);
-      return jsonResponse({ ok: true, call: updated });
+      const { error } = await admin.from('voice_room_participants').delete().eq('room_id', roomId).eq('user_id', user.id);
+      if (error) throw error;
+      return jsonResponse({ ok: true, room_closed: false });
     }
 
     return jsonResponse({ error: 'إجراء غير معروف.' }, 422);
