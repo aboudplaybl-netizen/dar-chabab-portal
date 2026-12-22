@@ -1,0 +1,31 @@
+name: Deploy Voice Edge Functions
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - "supabase/functions/voice-room/**"
+      - "supabase/functions/voice-call/**"
+      - ".github/workflows/deploy-voice.yml"
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Supabase CLI
+        uses: supabase/setup-cli@v1
+
+      - name: Deploy voice-room
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: supabase functions deploy voice-room --project-ref lwwaxjsqrdymnketojxr
+
+      - name: Deploy voice-call
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: supabase functions deploy voice-call --project-ref lwwaxjsqrdymnketojxr
